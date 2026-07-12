@@ -105,6 +105,7 @@ enum Commands {
     },
 
     /// SQL queries with compact output
+    #[command(alias = "psql")]
     Sql {
         /// Arguments passed to psql
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
@@ -198,15 +199,31 @@ fn run_filtered(
     verbose: u8,
     filter_fn: fn(&str) -> String,
 ) -> Result<()> {
-    let command = args.join(" ");
+    // "test", "logs" and "err" receive the full command line in args;
+    // the other subcommands receive only the arguments of cmd_name itself.
+    let (program, prog_args) = match cmd_name {
+        "test" | "logs" | "err" => {
+            let (first, rest) = args
+                .split_first()
+                .ok_or_else(|| anyhow::anyhow!("No command provided"))?;
+            (first.clone(), rest.to_vec())
+        }
+        _ => (cmd_name.to_string(), args.to_vec()),
+    };
+    let command = std::iter::once(program.clone())
+        .chain(prog_args.iter().cloned())
+        .collect::<Vec<_>>()
+        .join(" ");
     let timer = tracking::TimedExecution::start();
 
     if verbose > 0 {
         eprintln!("[otk] Running: {}", command);
     }
 
-    let output = std::process::Command::new("sh")
-        .args(["-c", &command])
+    // Execute directly (no `sh -c`): re-joining args would lose quoting
+    // (e.g. grep "def create") and drop the program name.
+    let output = std::process::Command::new(&program)
+        .args(&prog_args)
         .output()
         .map_err(|e| anyhow::anyhow!("Failed to execute '{}': {}", command, e))?;
 
@@ -323,8 +340,10 @@ fn run_git(args: &[String], verbose: u8) -> Result<()> {
         eprintln!("[otk] Running: {}", command);
     }
 
-    let output = std::process::Command::new("sh")
-        .args(["-c", &command])
+    // Execute directly (no `sh -c`): re-joining args would lose quoting
+    // (e.g. git commit -m "two words").
+    let output = std::process::Command::new("git")
+        .args(args)
         .output()
         .map_err(|e| anyhow::anyhow!("Failed to execute '{}': {}", command, e))?;
 
@@ -366,6 +385,9 @@ fn run_git(args: &[String], verbose: u8) -> Result<()> {
 
 /// Proxy: run command without filtering, track for metrics only.
 fn run_proxy(args: &[String], verbose: u8) -> Result<()> {
+    let (program, prog_args) = args
+        .split_first()
+        .ok_or_else(|| anyhow::anyhow!("No command provided"))?;
     let command = args.join(" ");
     let timer = tracking::TimedExecution::start();
 
@@ -373,8 +395,8 @@ fn run_proxy(args: &[String], verbose: u8) -> Result<()> {
         eprintln!("[otk] Proxy: {}", command);
     }
 
-    let output = std::process::Command::new("sh")
-        .args(["-c", &command])
+    let output = std::process::Command::new(program)
+        .args(prog_args)
         .output()
         .map_err(|e| anyhow::anyhow!("Failed to execute '{}': {}", command, e))?;
 
